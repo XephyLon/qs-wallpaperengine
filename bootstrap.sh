@@ -19,7 +19,7 @@ QS_URL="https://git.outfoxxed.me/quickshell/quickshell"
 # copied in additively (add_subdirectory), so the CMake side is unaffected by the
 # bump — but the module's C++ against e649d247's Quickshell API is UNVERIFIED;
 # run a full WE build to confirm before relying on it.
-QS_COMMIT="e649d247498512464457aefcd05b73038c4e65a1"   # was 7511545 (cmake-4.4 build break)
+QS_COMMIT="4f508be"   # was 7511545 (cmake-4.4 build break)
 WE_URL="https://github.com/Almamu/linux-wallpaperengine"
 WE_COMMIT="b016d7d1"                                    # linux-wallpaperengine-git r627.b016d7d1
 
