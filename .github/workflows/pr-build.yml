@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - "quickshell-module/**"
+      - "we-cef-lazy/**"
       - "scripts/**"
       - "bootstrap.sh"
       - ".github/workflows/**"

@@ -386,6 +386,65 @@ if "EMBED PATCH: tolerate string-typed numbers" not in s:
     open(p, "w").write(s)
 PY
 
+# libcef.so only when it is used. The engine links Chromium, so the dynamic
+# loader mapped and relocated all 1.4 GB of it in every Quickshell process, the
+# small dialogs included, for the one wallpaper type ("web") the embed cannot
+# even show. we-cef-lazy/ generates stand-ins for the C functions the engine
+# calls; the first call loads the library. x86_64 only - other machines keep the
+# ordinary link. Idempotent (marker-guarded); fails loud on anchor loss.
+mkdir -p "$WE_SRC/embed"
+cp "$HERE/we-cef-lazy/gen_cef_lazy.py" "$WE_SRC/embed/"
+python3 - "$WE_SRC/CMakeLists.txt" \
+         "$WE_SRC/src/WallpaperEngine/WebBrowser/WebBrowserContext.cpp" <<'PY'
+import sys
+cmake_p, web_p = sys.argv[1], sys.argv[2]
+
+cmake = open(cmake_p).read()
+if "gen_cef_lazy.py" not in cmake:
+    lib_anchor = "target_link_libraries (linux-wallpaperengine-lib PUBLIC\n"
+    at = cmake.find(lib_anchor)
+    end = cmake.find(")", cmake.find("    argparse\n", at))
+    link = cmake[at:end]
+    if at < 0 or link.count("    libcef_lib\n") != 1:
+        sys.exit("EMBED PATCH: libcef_lib in linux-wallpaperengine-lib's link line "
+                 "not found in CMakeLists.txt")
+    cmake = cmake[:at] + (
+        "# EMBED PATCH: load libcef.so on the first CEF call, see embed/gen_cef_lazy.py\n"
+        "set(EMBED_CEF_LINK libcef_lib)\n"
+        "if(UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL \"x86_64\")\n"
+        "    execute_process(\n"
+        "        COMMAND python3 \"${CMAKE_CURRENT_SOURCE_DIR}/embed/gen_cef_lazy.py\"\n"
+        "            \"${CEF_LIB_RELEASE}\" \"${WPENGINE_GENERATED_DIR}/cef_lazy.cpp\"\n"
+        "        COMMAND_ERROR_IS_FATAL ANY)\n"
+        "    target_sources(linux-wallpaperengine-lib PRIVATE \"${WPENGINE_GENERATED_DIR}/cef_lazy.cpp\")\n"
+        "    target_compile_definitions(linux-wallpaperengine-lib PRIVATE EMBED_CEF_LAZY)\n"
+        "    set(EMBED_CEF_LINK \"\")\n"
+        "endif()\n\n"
+    ) + link.replace("    libcef_lib\n", "    ${EMBED_CEF_LINK}\n") + cmake[end:]
+    open(cmake_p, "w").write(cmake)
+
+web = open(web_p).read()
+if "wpeCefLazyLoad" not in web:
+    include = '#include "include/cef_render_handler.h"\n'
+    first = "    // only care about app if the process is the main process\n"
+    if web.count(include) != 1 or web.count(first) != 1:
+        sys.exit("EMBED PATCH: WebBrowserContext.cpp anchors not found")
+    web = web.replace(include, include +
+        "\n#ifdef EMBED_CEF_LAZY\n"
+        "// EMBED PATCH: generated, see embed/gen_cef_lazy.py\n"
+        "std::string wpeCefLazyLoad ();\n"
+        "#endif\n", 1)
+    web = web.replace(first,
+        "#ifdef EMBED_CEF_LAZY\n"
+        "    // EMBED PATCH: the first use of Chromium in this process loads it. A\n"
+        "    // library that is not there is an ordinary failed start, not an abort.\n"
+        "    if (const std::string error = wpeCefLazyLoad (); !error.empty ()) {\n"
+        "\tsLog.exception (\"Chromium is not available: \", error);\n"
+        "    }\n"
+        "#endif\n\n" + first, 1)
+    open(web_p, "w").write(web)
+PY
+
 # Register the four .cpp in the lib's COMMON_SOURCES, after the GLFW driver.
 WE_CMAKE="$WE_SRC/CMakeLists.txt"
 if ! grep -q 'CFboOpenGLDriver.cpp' "$WE_CMAKE"; then
