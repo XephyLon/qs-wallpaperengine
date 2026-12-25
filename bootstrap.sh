@@ -505,6 +505,38 @@ if "must NOT trigger a rescan" not in s:
     open(p, "w").write(s)
 PY
 
+# Asynchronous loading that lets other work run (upstream issue 1473). While a
+# window exists, incubateLater() posted the next slice of a Loader's work as an
+# event. Qt handles events posted during event delivery in that same delivery,
+# so no timer, no input and no frame got a turn until the whole component was
+# built: "asynchronous" stalled the interface for as long as a synchronous load.
+# Qt's own controller (QQuickWindowIncubationController::incubateAgain) waits on
+# a timer instead; so does this one now. Idempotent; fails loud on anchor loss.
+python3 - "$QS_SRC/src/core/incubator.cpp" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+if "EMBED PATCH: let other work run" not in s:
+    old = (
+        "\tif (this->followRenderloop) {\n"
+        "\t\tif (this->timerId != 0) {\n"
+        "\t\t\tthis->killTimer(this->timerId);\n"
+        "\t\t\tthis->timerId = 0;\n"
+        "\t\t}\n"
+        "\n"
+        "\t\t// Incubate again at the end of the event processing queue\n"
+        "\t\tQMetaObject::invokeMethod(this, &QsIncubationController::incubate, Qt::QueuedConnection);\n"
+        "\t} else if (this->timerId == 0) {\n"
+    )
+    new = (
+        "\t// EMBED PATCH: let other work run between two slices, also while a window\n"
+        "\t// exists. A posted event would be handled before anything else gets a turn.\n"
+        "\tif (this->timerId == 0) {\n"
+    )
+    if s.count(old) != 1:
+        sys.exit("EMBED PATCH: incubateLater anchor not found in incubator.cpp")
+    open(p, "w").write(s.replace(old, new, 1))
+PY
+
 # The module CMakeLists compiles the FBO driver from the WE tree and links the
 # installed WE lib; point it at the cloned WE source headers.
 export WALLPAPERENGINE_SRC="$WE_SRC/src"
