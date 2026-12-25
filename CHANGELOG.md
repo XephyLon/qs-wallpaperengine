@@ -5,6 +5,27 @@ pre-1.0: `0.x` may change without notice). The current version is in `VERSION`.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-25
+
+### Added
+- **Builds on Qt 6.12.** 0.3.0 does not compile there. The installer still takes
+  the released 0.3.0 binary on Qt 6.12, but it was built for Qt 6.11 and
+  Quickshell warns at every start that this is likely to crash.
+
+### Changed
+- **Quickshell is pinned at `9b0f339`, eleven commits after 0.3.2.** It was
+  `e649d24`, seventeen after 0.3.0. Among upstream's fixes since: crashes when a
+  captured monitor is unplugged, when a shell quits or reloads during an
+  asynchronous load, and when a session lock is created reentrantly.
+- **`libcef.so` is loaded when a web wallpaper needs it, not in every process.**
+  Each Quickshell process holds 11 MB less private memory and maps 1.4 GB less.
+  Scenes and videos never load it, and still run if it is missing. x86_64 only.
+
+### Fixed
+- **An asynchronous `Loader` no longer stalls the interface while it builds.**
+  Input and frames get their turn between two slices of the load; it used to
+  run to the end first. A large load can take longer to complete.
+
 ## [0.3.0] — 2026-09-04
 
 ### Added
