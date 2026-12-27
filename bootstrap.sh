@@ -19,7 +19,7 @@ QS_URL="https://git.outfoxxed.me/quickshell/quickshell"
 # copied in additively (add_subdirectory), so the CMake side is unaffected by the
 # bump — but the module's C++ against e649d247's Quickshell API is UNVERIFIED;
 # run a full WE build to confirm before relying on it.
-QS_COMMIT="e649d247498512464457aefcd05b73038c4e65a1"   # was 7511545 (cmake-4.4 build break)
+QS_COMMIT="9b0f339b19057f4731bf3b48293307d7ef241671"   # bumped from e649d247 for Qt 6.12.1 MOC fixes
 WE_URL="https://github.com/Almamu/linux-wallpaperengine"
 WE_COMMIT="b016d7d1"                                    # linux-wallpaperengine-git r627.b016d7d1
 
@@ -388,6 +388,29 @@ PY
 
 # Register the four .cpp in the lib's COMMON_SOURCES, after the GLFW driver.
 WE_CMAKE="$WE_SRC/CMakeLists.txt"
+# Prefer the downloaded CEF cmake module over any system CEF package (e.g. Arch
+# cef 158, which lacks libcef_dll_wrapper and ADD_LOGICAL_TARGET).
+python3 - "$WE_CMAKE" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+if "find_package(CEF REQUIRED MODULE)" in s:
+    sys.exit(0)
+old = (
+    'list(APPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")\n'
+    '\n'
+    'find_package(CEF REQUIRED)\n'
+)
+new = (
+    '# EMBED PATCH: prepend bundled CEF cmake dir and require MODULE mode so a\n'
+    '# system CEF package cannot shadow the downloaded CEF distribution.\n'
+    'list(PREPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")\n'
+    '\n'
+    'find_package(CEF REQUIRED MODULE)\n'
+)
+if old not in s:
+    sys.exit("EMBED PATCH: CEF find_package anchor not found in linux-wallpaperengine CMakeLists.txt")
+open(p, "w").write(s.replace(old, new, 1))
+PY
 if ! grep -q 'CFboOpenGLDriver.cpp' "$WE_CMAKE"; then
 	python3 - "$WE_CMAKE" <<'PY'
 import sys
