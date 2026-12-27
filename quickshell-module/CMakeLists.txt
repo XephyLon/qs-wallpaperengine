@@ -71,7 +71,7 @@ qt_add_qml_module(quickshell-wallpaperengine
 	DEPENDENCIES QtQuick
 )
 
-qs_add_module_deps_light(quickshell-wallpaperengine Quickshell)
+qs_add_module_deps_light(quickshell-wallpaperengine quickshell-core)
 install_qml_module(quickshell-wallpaperengine)
 qs_module_pch(quickshell-wallpaperengine SET large)
 
