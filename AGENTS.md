@@ -122,6 +122,16 @@ half-written frame.
   and the `WeThread` object on purpose. Do not "tidy" either leak away: a replacement `WeThread` of
   exactly that size is constructed moments later and will land on a freed address as often as not,
   at which point the dead wallpaper publishes into the live one's state.
+- **Quickshell's incubator waits on a timer, never on an event it posts to itself.** Qt delivers an event
+  posted during delivery in the same delivery, so the posted form ran a whole asynchronous load without
+  letting a frame or a key press in. The price of the timer: a load that has the thread to itself is
+  spread over more turns, so it can finish later while everything else keeps moving. (897f243
+  ("fix(bootstrap): an asynchronous Loader lets other work run while it builds"))
+- **libcef.so is not linked; the first Chromium call loads it.** Our build of the engine links generated
+  stand-ins for the `cef_*` functions, so a `ldd` without libcef is correct, and the file still ships in
+  `lib/`. Moving `CEF_VERSION`, or calling a new `cef_*` function, needs nothing: the list is read from
+  the library at configure time. (c49054f ("perf(bootstrap): load libcef.so on the first Chromium call,
+  not in every process"))
 
 ## Releasing
 

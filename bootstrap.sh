@@ -19,7 +19,7 @@ QS_URL="https://git.outfoxxed.me/quickshell/quickshell"
 # copied in additively (add_subdirectory), so the CMake side is unaffected by the
 # bump — but the module's C++ against e649d247's Quickshell API is UNVERIFIED;
 # run a full WE build to confirm before relying on it.
-QS_COMMIT="9b0f339b19057f4731bf3b48293307d7ef241671"   # bumped from e649d247 for Qt 6.12.1 MOC fixes
+QS_COMMIT="9b0f339"   # v0.3.2 + 11 (null-screen screencopy, desktop-entry trim, ...); was 4f508be, 7511545 before that
 WE_URL="https://github.com/Almamu/linux-wallpaperengine"
 WE_COMMIT="b016d7d1"                                    # linux-wallpaperengine-git r627.b016d7d1
 
@@ -386,6 +386,65 @@ if "EMBED PATCH: tolerate string-typed numbers" not in s:
     open(p, "w").write(s)
 PY
 
+# libcef.so only when it is used. The engine links Chromium, so the dynamic
+# loader mapped and relocated all 1.4 GB of it in every Quickshell process, the
+# small dialogs included, for the one wallpaper type ("web") the embed cannot
+# even show. we-cef-lazy/ generates stand-ins for the C functions the engine
+# calls; the first call loads the library. x86_64 only - other machines keep the
+# ordinary link. Idempotent (marker-guarded); fails loud on anchor loss.
+mkdir -p "$WE_SRC/embed"
+cp "$HERE/we-cef-lazy/gen_cef_lazy.py" "$WE_SRC/embed/"
+python3 - "$WE_SRC/CMakeLists.txt" \
+         "$WE_SRC/src/WallpaperEngine/WebBrowser/WebBrowserContext.cpp" <<'PY'
+import sys
+cmake_p, web_p = sys.argv[1], sys.argv[2]
+
+cmake = open(cmake_p).read()
+if "gen_cef_lazy.py" not in cmake:
+    lib_anchor = "target_link_libraries (linux-wallpaperengine-lib PUBLIC\n"
+    at = cmake.find(lib_anchor)
+    end = cmake.find(")", cmake.find("    argparse\n", at))
+    link = cmake[at:end]
+    if at < 0 or link.count("    libcef_lib\n") != 1:
+        sys.exit("EMBED PATCH: libcef_lib in linux-wallpaperengine-lib's link line "
+                 "not found in CMakeLists.txt")
+    cmake = cmake[:at] + (
+        "# EMBED PATCH: load libcef.so on the first CEF call, see embed/gen_cef_lazy.py\n"
+        "set(EMBED_CEF_LINK libcef_lib)\n"
+        "if(UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL \"x86_64\")\n"
+        "    execute_process(\n"
+        "        COMMAND python3 \"${CMAKE_CURRENT_SOURCE_DIR}/embed/gen_cef_lazy.py\"\n"
+        "            \"${CEF_LIB_RELEASE}\" \"${WPENGINE_GENERATED_DIR}/cef_lazy.cpp\"\n"
+        "        COMMAND_ERROR_IS_FATAL ANY)\n"
+        "    target_sources(linux-wallpaperengine-lib PRIVATE \"${WPENGINE_GENERATED_DIR}/cef_lazy.cpp\")\n"
+        "    target_compile_definitions(linux-wallpaperengine-lib PRIVATE EMBED_CEF_LAZY)\n"
+        "    set(EMBED_CEF_LINK \"\")\n"
+        "endif()\n\n"
+    ) + link.replace("    libcef_lib\n", "    ${EMBED_CEF_LINK}\n") + cmake[end:]
+    open(cmake_p, "w").write(cmake)
+
+web = open(web_p).read()
+if "wpeCefLazyLoad" not in web:
+    include = '#include "include/cef_render_handler.h"\n'
+    first = "    // only care about app if the process is the main process\n"
+    if web.count(include) != 1 or web.count(first) != 1:
+        sys.exit("EMBED PATCH: WebBrowserContext.cpp anchors not found")
+    web = web.replace(include, include +
+        "\n#ifdef EMBED_CEF_LAZY\n"
+        "// EMBED PATCH: generated, see embed/gen_cef_lazy.py\n"
+        "std::string wpeCefLazyLoad ();\n"
+        "#endif\n", 1)
+    web = web.replace(first,
+        "#ifdef EMBED_CEF_LAZY\n"
+        "    // EMBED PATCH: the first use of Chromium in this process loads it. A\n"
+        "    // library that is not there is an ordinary failed start, not an abort.\n"
+        "    if (const std::string error = wpeCefLazyLoad (); !error.empty ()) {\n"
+        "\tsLog.exception (\"Chromium is not available: \", error);\n"
+        "    }\n"
+        "#endif\n\n" + first, 1)
+    open(web_p, "w").write(web)
+PY
+
 # Register the four .cpp in the lib's COMMON_SOURCES, after the GLFW driver.
 WE_CMAKE="$WE_SRC/CMakeLists.txt"
 # Prefer the downloaded CEF cmake module over any system CEF package (e.g. Arch
@@ -526,6 +585,38 @@ if "must NOT trigger a rescan" not in s:
         sys.exit("EMBED PATCH: onDirectoryChanged anchor not found in desktopentrymonitor.cpp")
     s = s.replace(old, new, 1)
     open(p, "w").write(s)
+PY
+
+# Asynchronous loading that lets other work run (upstream issue 1473). While a
+# window exists, incubateLater() posted the next slice of a Loader's work as an
+# event. Qt handles events posted during event delivery in that same delivery,
+# so no timer, no input and no frame got a turn until the whole component was
+# built: "asynchronous" stalled the interface for as long as a synchronous load.
+# Qt's own controller (QQuickWindowIncubationController::incubateAgain) waits on
+# a timer instead; so does this one now. Idempotent; fails loud on anchor loss.
+python3 - "$QS_SRC/src/core/incubator.cpp" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+if "EMBED PATCH: let other work run" not in s:
+    old = (
+        "\tif (this->followRenderloop) {\n"
+        "\t\tif (this->timerId != 0) {\n"
+        "\t\t\tthis->killTimer(this->timerId);\n"
+        "\t\t\tthis->timerId = 0;\n"
+        "\t\t}\n"
+        "\n"
+        "\t\t// Incubate again at the end of the event processing queue\n"
+        "\t\tQMetaObject::invokeMethod(this, &QsIncubationController::incubate, Qt::QueuedConnection);\n"
+        "\t} else if (this->timerId == 0) {\n"
+    )
+    new = (
+        "\t// EMBED PATCH: let other work run between two slices, also while a window\n"
+        "\t// exists. A posted event would be handled before anything else gets a turn.\n"
+        "\tif (this->timerId == 0) {\n"
+    )
+    if s.count(old) != 1:
+        sys.exit("EMBED PATCH: incubateLater anchor not found in incubator.cpp")
+    open(p, "w").write(s.replace(old, new, 1))
 PY
 
 # The module CMakeLists compiles the FBO driver from the WE tree and links the
