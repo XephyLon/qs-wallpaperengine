@@ -447,6 +447,29 @@ PY
 
 # Register the four .cpp in the lib's COMMON_SOURCES, after the GLFW driver.
 WE_CMAKE="$WE_SRC/CMakeLists.txt"
+# Prefer the downloaded CEF cmake module over any system CEF package (e.g. Arch
+# cef 158, which lacks libcef_dll_wrapper and ADD_LOGICAL_TARGET).
+python3 - "$WE_CMAKE" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+if "find_package(CEF REQUIRED MODULE)" in s:
+    sys.exit(0)
+old = (
+    'list(APPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")\n'
+    '\n'
+    'find_package(CEF REQUIRED)\n'
+)
+new = (
+    '# EMBED PATCH: prepend bundled CEF cmake dir and require MODULE mode so a\n'
+    '# system CEF package cannot shadow the downloaded CEF distribution.\n'
+    'list(PREPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")\n'
+    '\n'
+    'find_package(CEF REQUIRED MODULE)\n'
+)
+if old not in s:
+    sys.exit("EMBED PATCH: CEF find_package anchor not found in linux-wallpaperengine CMakeLists.txt")
+open(p, "w").write(s.replace(old, new, 1))
+PY
 if ! grep -q 'CFboOpenGLDriver.cpp' "$WE_CMAKE"; then
 	python3 - "$WE_CMAKE" <<'PY'
 import sys
